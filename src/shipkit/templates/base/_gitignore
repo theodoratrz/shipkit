@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+target/
+.env
+.DS_Store
+.idea/
+.vscode/
+.ship/

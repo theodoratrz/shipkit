@@ -1,0 +1,14 @@
+[ship]
+setup_command = "make setup"
+check_command = "make check"
+test_command = "make test"
+
+# Pause for a human at these points. Remove entries (or run `ship run --auto`) to go faster.
+gates = ["spec", "plan", "red"]
+
+max_slices = 8
+max_retries = 3
+max_budget_usd = 20.0
+
+# A different model for review avoids an agent grading its own homework.
+# review_model = "claude-opus-5-5"

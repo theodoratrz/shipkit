@@ -1,0 +1,32 @@
+# Production-like local stack: `make up`, then open http://localhost:8080
+# CI sets FRONTEND_IMAGE / BACKEND_IMAGE to images it already built and scans.
+name: {{name}}
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  backend:
+    <<: *hardening
+    build: ./backend
+    image: ${BACKEND_IMAGE:-{{name}}-backend:local}
+    env_file:
+      - path: .env
+        required: false
+    tmpfs: [/tmp]
+    expose: ["8000"]
+
+  frontend:
+    <<: *hardening
+    build: ./frontend
+    image: ${FRONTEND_IMAGE:-{{name}}-frontend:local}
+    environment:
+      BACKEND_URL: http://backend:8000
+    tmpfs: [/tmp, /etc/nginx/conf.d]
+    ports: ["8080:8080"]
+    depends_on:
+      backend:
+        condition: service_healthy
