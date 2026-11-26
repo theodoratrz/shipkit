@@ -1,0 +1,98 @@
+# shipkit
+
+Idea in, tested project out. `ship` scaffolds a **React + TypeScript** frontend with an independent **Python (FastAPI)** or **Java (Spring Boot)** backend, then drives Claude through a TDD pipeline to build what you describe.
+
+```bash
+pip install -e .                      # Python 3.11+
+export ANTHROPIC_API_KEY=...          # or be logged in to Claude Code
+
+ship new todo-app --backend python    # scaffold only
+cd todo-app
+ship run "a todo app: add, complete and delete tasks, persisted in the backend"
+```
+
+One-shot, fully unattended, including the GitHub repo:
+
+```bash
+ship new todo-app --backend java --github public --auto --brief "a todo app with ..."
+```
+
+## What every generated project gets
+
+**Docker.** Multi-stage images for both sides: nginx-unprivileged serving the built frontend and proxying `/api`, and a non-root Python or Java backend with a health check. `docker-compose.yml` runs them read-only with all capabilities dropped and `no-new-privileges`. `make up` gives you the production-like stack on :8080.
+
+**CI** (`.github/workflows/ci.yml`), on every push and PR:
+`frontend` (types, lint, tests, build) and `backend / check` in parallel → `docker` (build both images, start the stack, curl it through the proxy, Trivy-scan the images) → `publish` to GHCR on `main` and `v*` tags, with SBOM and provenance.
+
+**Security** (`security.yml`, `codeql.yml`, `dependabot.yml`), on every push, PR and weekly:
+gitleaks over the full git history, Trivy for vulnerable dependencies and Dockerfile misconfigurations, `npm audit` / `pip-audit`, dependency review on PRs (blocks new high-severity CVEs and GPL/AGPL), CodeQL with the `security-extended` queries, Dependabot for npm, pip/Maven, Docker base images and Actions.
+
+Hardening in the workflows themselves: every Action pinned to a commit SHA, read-only `GITHUB_TOKEN` by default, no persisted git credentials, gitleaks verified by checksum.
+
+**Repo settings** (`make github`, or `ship new --github`): creates the repo with `gh`, then turns on branch protection (PR required, these checks must pass, no force-push), secret scanning with push protection, Dependabot alerts and fix PRs, private vulnerability reporting, a read-only Actions token, squash-only merges. Steps your plan doesn't support are reported and skipped.
+
+On a free plan a **private** repo gets no branch protection, CodeQL or secret scanning (GitHub limits these to public repos or paid plans). The workflows still run everywhere; `codeql.yml` will fail on private-free, so delete it there.
+
+## How it works
+
+Plain code runs the pipeline. The model only does the work inside each step, and every step is verified by code, not by the model's word.
+
+```
+brief
+  -> spec     writes docs/spec.md                      [gate: you approve]
+  -> plan     writes docs/plan.json (vertical slices)  [gate: you approve]
+  -> for each slice:
+       red       tests only; they must FAIL                [gate: you skim the tests]
+       green     implement; committed tests are restored to their red version, then `make check` must pass
+       refactor  must stay green, otherwise it is reverted
+       review    a fresh-context agent reads the diff; blocking findings go through a fix loop
+```
+
+What the code enforces:
+
+| Phase | Check |
+|---|---|
+| spec / plan | skeleton replaced; plan is valid JSON (ids, names, tests, max slices) |
+| red | only test files changed; `make test` exits non-zero |
+| green | edited tests are put back before verifying; `make check` exits 0 |
+| refactor | same, else `git reset` to the green commit |
+| review | reviewer may not modify files (reverted if it does); findings need severity high or medium to trigger a fix |
+| every phase | edits to `Makefile`s, `.github/`, `CLAUDE.md`, `ship.toml`, `.claude/`, `scripts/` are reverted and the attempt rejected, so an agent cannot redefine "passing" |
+
+Retries per phase (default 3), a cost cap (default $20), and a branch per run (`ship/<slug>`). The pipeline makes every commit; agents are forbidden from committing. State is in `.ship/state.json`, so `ship run --resume` continues after a gate, a failure or a crash.
+
+## Gates
+
+Default gates are `spec,plan,red`: you approve the spec, the plan, and read each slice's tests before any code is written. The tests are the contract, so that is the review worth doing. Skip them all with `--auto`, or pick: `--gates spec,red`.
+
+At a gate you can edit files in another terminal (spec, plan, tests). Say yes and your edits are committed and used.
+
+## The prompts
+
+`.claude/commands/*.md` in every generated project: `spec`, `plan`, `red`, `green`, `refactor`, `review`, `fix`. They double as slash commands in interactive Claude Code (`/red <slice>`) and as the prompts the pipeline sends, so there is one source of truth. Edit them in your template to change how every project is built.
+
+## Layout
+
+```
+my-app/
+  CLAUDE.md          conventions + TDD rules (read by every agent session)
+  ship.toml          commands, gates, budget
+  Makefile           setup / check / test  (check = the definition of done, CI runs it)
+  frontend/          Vite, React, TS, Vitest, Testing Library, ESLint
+  backend/           FastAPI (ruff, mypy strict, pytest)  or  Spring Boot 3 (Maven, JUnit)
+  docs/              spec.md, plan.json, decisions/
+  .claude/commands/  the prompts
+  .github/workflows/ci.yml
+```
+
+Both backends serve `/api/*` on :8000; the Vite dev server proxies `/api` there. Adding a stack means a new `templates/backend-*` folder with a `Makefile` exposing `setup`, `check`, `test`.
+
+## Limits worth knowing
+
+- The agent runs commands on your machine (`npm`, `python`, `mvn` are allowed tools). Run unattended (`--auto`) builds in a VM, container or throwaway user if that matters to you.
+- The Docker images and workflows were linted (hadolint, actionlint, shellcheck, `docker compose config`) and every Dockerfile step was replayed natively, but the images were not built here (no Docker Hub access). The first CI run is the real test. Base images use tags, not digests; Dependabot keeps them updated.
+- Tests are only as good as the spec. Read the spec at the first gate; that is where unattended runs go wrong.
+- Test freezing covers files matching `test_globs`. A determined agent could still weaken test *config* (a `conftest.py` outside `tests/`, a vitest config). The reviewer is told to look for it, but it is not enforced.
+- The red check only proves the tests fail, not that they fail for the right reason (a missing import also counts).
+- Java template has no formatter or linter yet (Maven `verify` only), and it was **not build-tested** when this was written (no access to Maven Central). Scaffold one and run `make setup && make check` first; if that fails, fix the template before relying on it. The React + Python combination was run end to end.
+- The agent step needs network and an API key or Claude Code login; the pipeline logic itself is tested with a fake agent (`pytest`).

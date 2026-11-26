@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shipkit"
+version = "0.1.0"
+description = "Idea in, TDD'd React + TS / Python-or-Java project out. A pipeline that drives Claude through spec, plan and red/green/refactor/review per slice."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["claude-agent-sdk>=0.1.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+ship = "shipkit.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/shipkit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
