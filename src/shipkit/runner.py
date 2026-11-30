@@ -76,7 +76,7 @@ class ClaudeRunner:
                 if isinstance(msg, AssistantMessage):
                     for block in msg.content:
                         if isinstance(block, ToolUseBlock):
-                            self.progress(f"    · {_describe_tool(block.name, block.input)}")
+                            self.progress(f"    · {_describe_tool(block.name, block.input, req.cwd)}")
                 elif isinstance(msg, ResultMessage):
                     result = msg
         except Exception as e:  # noqa: BLE001
@@ -96,6 +96,14 @@ class ClaudeRunner:
         )
 
 
-def _describe_tool(name: str, inp: dict) -> str:
-    target = inp.get("file_path") or inp.get("command") or inp.get("pattern") or ""
-    return f"{name} {str(target)[:70]}".strip()
+def _describe_tool(name: str, inp: dict, cwd: Path | None = None) -> str:
+    """One short line: project-relative paths, first line of a command."""
+    target = str(
+        inp.get("file_path") or inp.get("command") or inp.get("pattern") or inp.get("url") or ""
+    )
+    if cwd is not None and target.startswith(str(cwd) + "/"):
+        target = target[len(str(cwd)) + 1 :]
+    first, _, rest = target.partition("\n")
+    if len(first) > 70:
+        first, rest = first[:70], "x"
+    return f"{name} {first}{' …' if rest else ''}".strip()

@@ -103,3 +103,22 @@ def test_allow_list_is_enforced_with_dont_ask(monkeypatch, tmp_path):
     assert opts.permission_mode == "dontAsk"
     assert opts.allowed_tools == ["Read", "Bash(make:*)"]
     assert opts.disallowed_tools == ["Bash(git commit:*)"]
+
+
+def test_progress_lines_are_short_and_relative(monkeypatch, tmp_path):
+    lines: list[str] = []
+    tool_uses = [
+        ToolUseBlock(id="1", name="Write", input={"file_path": str(tmp_path / "backend" / "app" / "main.py")}),
+        ToolUseBlock(id="2", name="Bash", input={"command": "cat >> a.py <<'EOF'\nline\nEOF"}),
+    ]
+    monkeypatch.setattr(
+        claude_agent_sdk,
+        "query",
+        fake_query([AssistantMessage(content=tool_uses, model="m"), result_message()]),
+    )
+    run(ClaudeRunner(progress=lines.append), request(tmp_path))
+    assert lines == ["    · Write backend/app/main.py", "    · Bash cat >> a.py <<'EOF' …"]
+
+
+def test_describe_tool_keeps_paths_outside_the_project_absolute(tmp_path):
+    assert _describe_tool("Read", {"file_path": "/etc/hosts"}, tmp_path) == "Read /etc/hosts"
