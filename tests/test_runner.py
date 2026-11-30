@@ -91,3 +91,15 @@ def test_sdk_crash_without_any_result_is_a_failed_attempt(monkeypatch, tmp_path)
     res = run(ClaudeRunner(), request(tmp_path))
     assert res.is_error
     assert "cli died" in res.text
+
+
+def test_allow_list_is_enforced_with_dont_ask(monkeypatch, tmp_path):
+    # acceptEdits silently allows file-changing shell commands (touch, rm) that are not on the
+    # allow list; dontAsk refuses everything not listed.
+    seen: dict = {}
+    monkeypatch.setattr(claude_agent_sdk, "query", fake_query([result_message()], seen=seen))
+    run(ClaudeRunner(), request(tmp_path))
+    opts = seen["options"]
+    assert opts.permission_mode == "dontAsk"
+    assert opts.allowed_tools == ["Read", "Bash(make:*)"]
+    assert opts.disallowed_tools == ["Bash(git commit:*)"]

@@ -89,7 +89,7 @@ Both backends serve `/api/*` on :8000; the Vite dev server proxies `/api` there.
 
 ## Limits worth knowing
 
-- The agent runs commands on your machine (`npm`, `python`, `mvn` are allowed tools). Run unattended (`--auto`) builds in a VM, container or throwaway user if that matters to you.
+- The agent runs commands on your machine (`npm`, `python`, `mvn` are allowed tools). Agents run in `dontAsk` mode: any tool call not on `allowed_tools` is refused, and the refusal is logged and fed back on retry. Claude Code still auto-allows a few read-only commands (`whoami`, `date`). The allowed tools themselves (`npm`, `python`) can do anything, so run unattended (`--auto`) builds in a VM, container or throwaway user if that matters to you.
 - The Docker images and workflows were linted (hadolint, actionlint, shellcheck, `docker compose config`) and every Dockerfile step was replayed natively, but the images were not built here (no Docker Hub access). The first CI run is the real test. Base images use tags, not digests; Dependabot keeps them updated.
 - Tests are only as good as the spec. Read the spec at the first gate; that is where unattended runs go wrong.
 - Test freezing covers files matching `test_globs`. A determined agent could still weaken test *config* (a `conftest.py` outside `tests/`, a vitest config). The reviewer is told to look for it, but it is not enforced.

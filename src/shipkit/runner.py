@@ -60,7 +60,9 @@ class ClaudeRunner:
             cwd=str(req.cwd),
             system_prompt={"type": "preset", "preset": "claude_code", "append": SYSTEM_APPEND},
             setting_sources=["project"],  # loads CLAUDE.md
-            permission_mode="acceptEdits",
+            # dontAsk refuses every tool call not on allowed_tools. acceptEdits would also
+            # auto-approve file-changing shell commands (touch, rm, redirects) off the list.
+            permission_mode="dontAsk",
             allowed_tools=req.allowed_tools,
             disallowed_tools=req.disallowed_tools,
             max_turns=req.max_turns,
