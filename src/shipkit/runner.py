@@ -68,20 +68,29 @@ class ClaudeRunner:
             model=req.model,
         )
         result: ResultMessage | None = None
-        async for msg in query(prompt=req.prompt, options=options):
-            if isinstance(msg, AssistantMessage):
-                for block in msg.content:
-                    if isinstance(block, ToolUseBlock):
-                        self.progress(f"    · {_describe_tool(block.name, block.input)}")
-            elif isinstance(msg, ResultMessage):
-                result = msg
+        crash: Exception | None = None
+        try:
+            async for msg in query(prompt=req.prompt, options=options):
+                if isinstance(msg, AssistantMessage):
+                    for block in msg.content:
+                        if isinstance(block, ToolUseBlock):
+                            self.progress(f"    · {_describe_tool(block.name, block.input)}")
+                elif isinstance(msg, ResultMessage):
+                    result = msg
+        except Exception as e:  # noqa: BLE001
+            # On max turns / max budget the SDK yields the error result and *then* raises.
+            # Either way this is a failed attempt for the pipeline to handle, not a crash.
+            crash = e
         if result is None:
-            return AgentResult(text="agent produced no result", is_error=True)
+            return AgentResult(text=f"agent crashed: {crash or 'no result'}", is_error=True)
+        text = result.result or "; ".join(result.errors or [])
+        if result.is_error and result.subtype not in text:
+            text = f"{result.subtype}: {text}" if text else result.subtype
         return AgentResult(
-            text=result.result or "; ".join(result.errors or []),
+            text=text,
             cost_usd=result.total_cost_usd or 0.0,
             turns=result.num_turns,
-            is_error=result.is_error,
+            is_error=result.is_error or crash is not None,
         )
 
 
