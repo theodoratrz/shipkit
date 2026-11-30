@@ -94,5 +94,5 @@ Both backends serve `/api/*` on :8000; the Vite dev server proxies `/api` there.
 - Tests are only as good as the spec. Read the spec at the first gate; that is where unattended runs go wrong.
 - Test freezing covers files matching `test_globs`. A determined agent could still weaken test *config* (a `conftest.py` outside `tests/`, a vitest config). The reviewer is told to look for it, but it is not enforced.
 - The red check only proves the tests fail, not that they fail for the right reason (a missing import also counts).
-- Java template has no formatter or linter yet (Maven `verify` only), and it was **not build-tested** when this was written (no access to Maven Central). Scaffold one and run `make setup && make check` first; if that fails, fix the template before relying on it. The React + Python combination was run end to end.
+- Java template has no formatter or linter yet (Maven `verify` only). Both the React + Python and React + Java scaffolds pass `make setup && make check` locally (Java 21, Maven); the full `ship run` pipeline was run end to end on React + Python only.
 - The agent step needs network and an API key or Claude Code login; the pipeline logic itself is tested with a fake agent (`pytest`).

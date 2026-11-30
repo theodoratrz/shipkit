@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -112,9 +113,11 @@ def project(tmp_path: Path) -> Path:
     root = tmp_path / "proj"
     (root / "tests").mkdir(parents=True)
     (root / "docs").mkdir()
+    # Use the interpreter running these tests, so the sample project sees the same pytest.
+    py = sys.executable
     (root / "Makefile").write_text(
-        "check:\n\tpython3 -m pytest -q -p no:cacheprovider tests\n\n"
-        "test:\n\tpython3 -m pytest -q -p no:cacheprovider tests\n"
+        f"check:\n\t{py} -m pytest -q -p no:cacheprovider tests\n\n"
+        f"test:\n\t{py} -m pytest -q -p no:cacheprovider tests\n"
     )
     (root / "tests" / "test_smoke.py").write_text("def test_smoke():\n    assert True\n")
     (root / "docs" / "spec.md").write_text("<!-- SKELETON: replace -->\n# spec\n")
