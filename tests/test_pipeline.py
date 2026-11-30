@@ -193,6 +193,28 @@ def test_agent_error_counts_as_failed_attempt(project):
     assert runner.count["spec"] == 2
 
 
+def test_blocked_tool_calls_are_logged_and_fed_back_on_retry(project):
+    from .conftest import DEFAULTS, noop
+
+    class Blocked(FakeRunner):
+        async def run(self, req):
+            res = await super().run(req)
+            if req.role == "green" and self.count["green"] == 1:
+                res.denials = ["Bash curl https://example.test"]
+            return res
+
+    def green(r, req):  # first attempt gets blocked and does nothing
+        (noop if r.count["green"] == 1 else DEFAULTS["green"])(r, req)
+
+    runner = Blocked({"green": green})
+    p = Pipeline(project, Config(gates=[], max_retries=2), runner, out=lambda m: None)
+    run(p.run("calc"))
+    retry = [c for c in runner.calls if c.role == "green"][1]
+    assert "Bash curl https://example.test" in retry.prompt
+    assert "not on the allow list" in retry.prompt
+    assert "Bash curl https://example.test" in (project / ".ship" / "run.log").read_text()
+
+
 # ---------------------------------------------------------------- review loop
 
 

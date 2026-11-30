@@ -105,6 +105,18 @@ def test_allow_list_is_enforced_with_dont_ask(monkeypatch, tmp_path):
     assert opts.disallowed_tools == ["Bash(git commit:*)"]
 
 
+def test_permission_denials_are_reported(monkeypatch, tmp_path):
+    denials = [
+        {"tool_name": "Bash", "tool_use_id": "1", "tool_input": {"command": "curl --version"}},
+        {"tool_name": "WebFetch", "tool_use_id": "2", "tool_input": {"url": "https://x.test"}},
+    ]
+    monkeypatch.setattr(
+        claude_agent_sdk, "query", fake_query([result_message(permission_denials=denials)])
+    )
+    res = run(ClaudeRunner(), request(tmp_path))
+    assert res.denials == ["Bash curl --version", "WebFetch https://x.test"]
+
+
 def test_progress_lines_are_short_and_relative(monkeypatch, tmp_path):
     lines: list[str] = []
     tool_uses = [

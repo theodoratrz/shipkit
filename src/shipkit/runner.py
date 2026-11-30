@@ -32,6 +32,7 @@ class AgentResult:
     cost_usd: float = 0.0
     turns: int = 0
     is_error: bool = False
+    denials: list[str] = field(default_factory=list)  # tool calls refused by the allow list
 
 
 class AgentRunner(Protocol):
@@ -93,6 +94,8 @@ class ClaudeRunner:
             cost_usd=result.total_cost_usd or 0.0,
             turns=result.num_turns,
             is_error=result.is_error or crash is not None,
+            denials=[_describe_tool(d.get("tool_name", "?"), d.get("tool_input") or {}, req.cwd)
+                     for d in (result.permission_denials or [])],
         )
 
 

@@ -185,12 +185,20 @@ class Pipeline:
         for attempt in range(1, self.cfg.max_retries + 1):
             self.log(f"{label}: attempt {attempt}/{self.cfg.max_retries}")
             res = await run(feedback)
+            blocked = ""
+            if res.denials:
+                self.log(f"{label}: blocked tool calls: {'; '.join(res.denials)}")
+                blocked = (
+                    "\n\nThese tool calls were blocked because they are not on the allow list:\n"
+                    + "\n".join(f"- {d}" for d in res.denials)
+                    + "\nUse the tools you are allowed instead (Read/Write/Edit for files, make for checks)."
+                )
             touched = [f for f in g.changed_since(self.dir, base) if self.cfg.is_protected(f)]
             if touched:
                 g.revert_paths(self.dir, base, touched)
                 self.log(f"{label}: reverted edits to protected files: {', '.join(touched)}")
             if res.is_error:
-                feedback = f"Your last run ended with an error: {res.text[:500]}"
+                feedback = f"Your last run ended with an error: {res.text[:500]}{blocked}"
                 self.log(f"{label}: agent error: {res.text[:120]}")
                 continue
             problem = verify()
@@ -206,7 +214,7 @@ class Pipeline:
                 self.log(f"{label}: verified")
                 return
             self.log(f"{label}: rejected: {problem.splitlines()[0][:140]}")
-            feedback = problem
+            feedback = problem + blocked
         raise SliceFailed(f"{label} failed after {self.cfg.max_retries} attempts. Last problem:\n{feedback[:1500]}")
 
     def _gate(self, name: str, message: str, commit_msg: str | None = None) -> None:
