@@ -11,6 +11,7 @@ inside a phase. Nothing is trusted because an agent said so:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -19,9 +20,17 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from . import gitutil as g
+from .bundle import build_bundle
 from .commands import load_command
 from .config import REVIEW_TOOLS, Config
-from .review import blocking, parse_review
+from .review import (
+    EXTERNAL_SYSTEM,
+    ReviewClient,
+    ReviewFailure,
+    blocking,
+    estimate_cost,
+    parse_review,
+)
 from .runner import AgentRequest, AgentResult, AgentRunner
 
 SKELETON_MARKER = "<!-- SKELETON"
@@ -60,6 +69,7 @@ class State:
     gates_passed: list[str] = field(default_factory=list)
     slices: list[dict] = field(default_factory=list)
     cost_usd: float = 0.0
+    cost_by: dict[str, float] = field(default_factory=dict)  # per provider
     notes: list[str] = field(default_factory=list)
 
 
@@ -95,8 +105,16 @@ def _tail(text: str, lines: int = 60, chars: int = 4000) -> str:
     return t[-chars:]
 
 
+def _fit_bytes(text: str, limit: int) -> str:
+    return text.encode()[:limit].decode("utf-8", errors="ignore")
+
+
+def _review_label(review: str) -> str:
+    return {"": "", "partial": "partially reviewed"}.get(review, review)
+
+
 def _new_slice(s: dict) -> dict:
-    return {**s, "status": "pending", "step": "red", "start_sha": "", "red_sha": "", "error": ""}
+    return {**s, "status": "pending", "step": "red", "start_sha": "", "red_sha": "", "error": "", "review": ""}
 
 
 class Pipeline:
@@ -107,12 +125,16 @@ class Pipeline:
         runner: AgentRunner,
         confirm: Callable[[str, str], bool] | None = None,
         out: Callable[[str], None] = print,
+        review_client: ReviewClient | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ):
         self.dir = Path(project_dir).resolve()
         self.cfg = cfg
         self.runner = runner
         self.confirm = confirm  # None means unattended: gates are skipped
         self.out = out
+        self.review_client = review_client
+        self.sleep = sleep
         self.state = State()
         self.ship_dir = self.dir / ".ship"
 
@@ -174,9 +196,13 @@ class Pipeline:
             model=model or self.cfg.model,
         )
         res = await self.runner.run(req)
-        self.state.cost_usd += res.cost_usd
-        self.save()
+        self._spend("claude", res.cost_usd)
         return res
+
+    def _spend(self, provider: str, usd: float) -> None:
+        self.state.cost_usd += usd
+        self.state.cost_by[provider] = self.state.cost_by.get(provider, 0.0) + usd
+        self.save()
 
     async def _attempts(
         self,
@@ -238,6 +264,8 @@ class Pipeline:
     # ------------------------------------------------------------------ run
 
     async def run(self, brief: str | None = None, resume: bool = False) -> State:
+        if self.cfg.review.provider != "claude" and self.review_client is None:
+            raise PipelineError(f"[ship.review] provider is {self.cfg.review.provider!r} but no review client was set up.")
         self.ship_dir.mkdir(exist_ok=True)
         had_state = self._load()
         if had_state and not resume:
@@ -522,6 +550,8 @@ class Pipeline:
 
     async def _review_once(self, s: dict) -> list[dict]:
         """One review of the slice as it stands. Returns its issues, or pauses the run."""
+        if self.review_client is not None and self.cfg.review.provider != "claude":
+            return await self._external_review(s, self.review_client)
         review_file = self.ship_dir / "review.json"
         args = json.dumps({"slice": json.loads(self._payload(s)), "base_sha": s["start_sha"]}, indent=2)
         found: dict[str, list[dict]] = {}
@@ -551,7 +581,61 @@ class Pipeline:
             await self._attempts(f"{s['id']}/review", run, verify)
         except SliceFailed as e:
             self._not_reviewed(s, str(e))
+        s["review"] = "claude"
         return found["issues"]
+
+    async def _external_review(self, s: dict, client: ReviewClient) -> list[dict]:
+        """A tool-less reviewer: shipkit sends everything in one request, then checks the JSON."""
+        rc = self.cfg.review
+        who = f"{client.provider} ({client.model})"
+        label = f"{s['id']}/review"
+        args = json.dumps({"slice": json.loads(self._payload(s)), "base_sha": s["start_sha"]}, indent=2)
+        prompt = load_command(self.dir, "review", args)
+        feedback_room = 1000
+        reserved = len((EXTERNAL_SYSTEM + prompt).encode()) + feedback_room + 100
+        bundle = build_bundle(self.dir, s["start_sha"], self._payload(s), rc, reserved=reserved)
+        feedback = ""
+        problem = ""
+        for attempt in range(1, self.cfg.max_retries + 1):
+            request = f"{prompt}\n\n# Material under review\n\n{bundle.text}{feedback}"
+            est = estimate_cost(len(request.encode()), rc.max_output_tokens, rc.price_in_per_mtok or 0, rc.price_out_per_mtok or 0)
+            if self.state.cost_usd + est > self.cfg.max_budget_usd:
+                raise BudgetExceeded(
+                    f"Budget of ${self.cfg.max_budget_usd:.2f} too low for the next review call of {s['id']} "
+                    f"(spent ${self.state.cost_usd:.2f}, this call could cost up to ${est:.2f}). "
+                    "Raise it with --max-budget and run with --resume."
+                )
+            self.log(f"{label}: {who}, attempt {attempt}/{self.cfg.max_retries}")
+            try:
+                reply = await client.review(EXTERNAL_SYSTEM, request, rc.max_output_tokens)
+            except ReviewFailure as f:
+                self._spend(client.provider, f.cost_usd)
+                problem = f"{who}: {f.message}"
+                if not f.retryable:
+                    self._not_reviewed(s, problem)
+                self.log(f"{label}: {problem[:160]}")
+                if attempt < self.cfg.max_retries:
+                    await self.sleep(2.0**attempt)
+                continue
+            self._spend(client.provider, reply.cost_usd)
+            issues, err = parse_review(reply.text)
+            if err:
+                problem = f"{who} answered with invalid review JSON: {err}"
+                self.log(f"{label}: {problem[:160]}")
+                feedback = _fit_bytes(
+                    f"\n\n# Previous answer rejected\nYour last answer was invalid: {err}. "
+                    "Reply with only the JSON object.",
+                    feedback_room,
+                )
+                continue
+            if bundle.cut:
+                s["review"] = "partial"
+                self.state.notes.append(f"{s['id']}: partially reviewed by {who}; not sent: " + "; ".join(bundle.cut))
+            else:
+                s["review"] = who
+            return issues or []
+        self._not_reviewed(s, f"{problem} (after {self.cfg.max_retries} attempts)")
+        return []  # not reached: _not_reviewed raises
 
     def _not_reviewed(self, s: dict, reason: str) -> None:
         """Every way a review can fail ends here: the run pauses, and resume reviews again."""
@@ -566,10 +650,16 @@ class Pipeline:
 
     def _write_report(self) -> None:
         st = self.state
-        lines = [f"# ship report", "", f"Brief: {st.brief}", f"Branch: {st.branch}", f"Cost: ${st.cost_usd:.2f}", ""]
+        cost = f"Cost: ${st.cost_usd:.2f}"
+        if len(st.cost_by) > 1:
+            cost += " (" + ", ".join(f"{k} ${v:.2f}" for k, v in sorted(st.cost_by.items())) + ")"
+        lines = [f"# ship report", "", f"Brief: {st.brief}", f"Branch: {st.branch}", cost, ""]
         if st.slices:
-            lines += ["| slice | status | step |", "|---|---|---|"]
-            lines += [f"| {s['id']} | {s['status']} | {s['step']} |" for s in st.slices]
+            lines += ["| slice | status | step | review |", "|---|---|---|---|"]
+            lines += [
+                f"| {s['id']} | {s['status']} | {s['step']} | {_review_label(s.get('review', ''))} |"
+                for s in st.slices
+            ]
         for s in st.slices:
             if s.get("error"):
                 lines += ["", f"## {s['id']} failed", "```", s["error"], "```"]

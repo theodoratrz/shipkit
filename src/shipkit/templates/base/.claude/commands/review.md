@@ -9,7 +9,7 @@ Input:
 $ARGUMENTS
 
 How:
-1. Read `docs/spec.md`, then run `git diff <base_sha>..HEAD` (base_sha is in the input) and read the changed files in full where the diff is not enough.
+1. Read `docs/spec.md`, then run `git diff <base_sha>..HEAD` (base_sha is in the input) and read the changed files in full where the diff is not enough. If you have no tools, the spec, the diff, the changed files and the project's file list are included below the input instead: review from those, and say in a finding if something you needed was not sent.
 2. Look for problems in this order of importance:
    - Behaviour that contradicts the spec, or acceptance criteria this slice should cover but does not.
    - Missing edge cases and error handling: empty or invalid input, not found, duplicates, large input, failed requests in the UI (loading and error states).
@@ -19,7 +19,7 @@ How:
    - Over-engineering and scope creep beyond the slice.
 3. Do not comment on formatting or style. The linters cover that. No praise.
 
-Output: write `.ship/review.json` and nothing else. Do not modify any other file.
+Output: the JSON below and nothing else. If you have file tools, write it to `.ship/review.json` and do not modify any other file. If you have no tools, reply with only the JSON.
 
 ```json
 {"verdict": "pass", "issues": []}
