@@ -308,6 +308,7 @@ def test_a_slice_that_cannot_be_reviewed_pauses_the_run_and_resume_reruns_the_re
     state2 = run(p2.run(resume=True))
     assert runner2.roles[0] == "review"  # the review is rerun, not skipped
     assert [s["status"] for s in state2.slices] == ["done", "done"]
+    assert "not reviewed" not in (project / ".ship" / "report.md").read_text().lower()  # no stale note
 
 
 def test_reviewer_cannot_modify_code(project):

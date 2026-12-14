@@ -528,6 +528,8 @@ class Pipeline:
             before = g.head(self.dir)
             self.log(f"{s['id']}/review: round {rnd}")
             issues = await self._review_once(s)
+            # Reviewed now: a pause note from an earlier attempt no longer holds.
+            self.state.notes = [n for n in self.state.notes if not n.startswith(f"{s['id']}: NOT REVIEWED")]
             found = blocking(issues)
             if not found:
                 self.log(f"{s['id']}/review: no blocking findings")
