@@ -246,6 +246,70 @@ def test_review_findings_trigger_a_fix_then_re_review(project):
     assert runner.count["review"] == 3  # slice 1 twice, slice 2 once
 
 
+def _write_review(req, text: str) -> None:
+    (req.cwd / ".ship").mkdir(exist_ok=True)
+    (req.cwd / ".ship" / "review.json").write_text(text)
+
+
+def test_unreadable_review_is_retried_with_the_error(project):
+    def reviewer(r, req):
+        if r.count["review"] == 1:
+            _write_review(req, "this is not json")
+        else:
+            review_pass(r, req)
+
+    p, runner, _ = make(project, {"review": reviewer})
+    state = run(p.run("calc"))
+    assert [s["status"] for s in state.slices] == ["done", "done"]
+    retry = [c for c in runner.calls if c.role == "review"][1]
+    assert "review.json is invalid" in retry.prompt
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"verdict": "fix"},  # no issues list
+        {"verdict": "maybe", "issues": []},
+        {"verdict": "fix", "issues": [{"severity": "critical", "problem": "x"}]},
+        {"verdict": "fix", "issues": [{"severity": "high"}]},  # no problem text
+        [],
+    ],
+)
+def test_review_json_with_the_wrong_shape_is_rejected(project, bad):
+    def reviewer(r, req):
+        if r.count["review"] == 1:
+            _write_review(req, json.dumps(bad))
+        else:
+            review_pass(r, req)
+
+    p, runner, _ = make(project, {"review": reviewer})
+    run(p.run("calc"))
+    assert "review.json is invalid" in [c for c in runner.calls if c.role == "review"][1].prompt
+
+
+def test_a_slice_that_cannot_be_reviewed_pauses_the_run_and_resume_reruns_the_review(project):
+    from shipkit.pipeline import ReviewIncomplete
+
+    from .conftest import noop
+
+    p, runner, _ = make(project, {"review": noop})  # never writes review.json
+    with pytest.raises(ReviewIncomplete) as exc:
+        run(p.run("calc"))
+    assert "--resume" in str(exc.value)
+    assert runner.count["review"] == 2  # max_retries attempts, then pause
+    assert runner.roles.count("green") == 1  # stopped at slice 1, did not carry on
+
+    state = json.loads((project / ".ship" / "state.json").read_text())
+    first = state["slices"][0]
+    assert (first["step"], first["status"]) == ("review", "pending")
+    assert "not reviewed" in (project / ".ship" / "report.md").read_text().lower()
+
+    p2, runner2, _ = make(project)
+    state2 = run(p2.run(resume=True))
+    assert runner2.roles[0] == "review"  # the review is rerun, not skipped
+    assert [s["status"] for s in state2.slices] == ["done", "done"]
+
+
 def test_reviewer_cannot_modify_code(project):
     def meddling_review(r, req):
         review_pass(r, req)

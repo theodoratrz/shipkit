@@ -21,6 +21,7 @@ from typing import Awaitable, Callable
 from . import gitutil as g
 from .commands import load_command
 from .config import REVIEW_TOOLS, Config
+from .review import blocking, parse_review
 from .runner import AgentRequest, AgentResult, AgentRunner
 
 SKELETON_MARKER = "<!-- SKELETON"
@@ -41,6 +42,10 @@ class BudgetExceeded(PipelineError):
 
 class GateRejected(PipelineError):
     pass
+
+
+class ReviewIncomplete(PipelineError):
+    """A slice could not be reviewed. The run pauses; --resume runs the review again."""
 
 
 @dataclass
@@ -490,29 +495,18 @@ class Pipeline:
         g.commit_all(self.dir, f"refactor({s['id']}): {s['name']}")
 
     async def _review(self, s: dict) -> None:
-        review_file = self.ship_dir / "review.json"
         red_sha = s["red_sha"]
         for rnd in range(1, self.cfg.review_rounds + 1):
-            review_file.unlink(missing_ok=True)
             before = g.head(self.dir)
             self.log(f"{s['id']}/review: round {rnd}")
-            args = json.dumps({"slice": json.loads(self._payload(s)), "base_sha": s["start_sha"]}, indent=2)
-            await self._agent(
-                "review", "review", args, tools=REVIEW_TOOLS, model=self.cfg.review_model
-            )
-            stray = g.changed_since(self.dir, before)
-            if stray:
-                g.hard_reset(self.dir, before)
-                self.log(f"{s['id']}/review: reviewer modified files, reverted: {', '.join(stray)}")
-
-            issues = self._read_review(review_file)
-            blocking = [i for i in issues if str(i.get("severity", "")).lower() in ("high", "medium")]
-            if not blocking:
+            issues = await self._review_once(s)
+            found = blocking(issues)
+            if not found:
                 self.log(f"{s['id']}/review: no blocking findings")
                 return
 
-            self.log(f"{s['id']}/review: {len(blocking)} blocking finding(s), fixing")
-            fix_args = json.dumps({"slice": json.loads(self._payload(s)), "issues": blocking}, indent=2)
+            self.log(f"{s['id']}/review: {len(found)} blocking finding(s), fixing")
+            fix_args = json.dumps({"slice": json.loads(self._payload(s)), "issues": found}, indent=2)
 
             async def run(fb: str, fix_args: str = fix_args) -> AgentResult:
                 return await self._agent("fix", "fix", fix_args, fb)
@@ -521,19 +515,52 @@ class Pipeline:
                 await self._attempts(f"{s['id']}/fix", run, lambda: self._verify_green(red_sha))
             except SliceFailed:
                 g.hard_reset(self.dir, before)
-                self.state.notes.append(f"{s['id']}: review findings could not be fixed: " + "; ".join(i.get("problem", "?")[:100] for i in blocking))
+                self.state.notes.append(f"{s['id']}: review findings could not be fixed: " + "; ".join(i.get("problem", "?")[:100] for i in found))
                 return
             g.commit_all(self.dir, f"fix({s['id']}): review findings (round {rnd})")
         self.state.notes.append(f"{s['id']}: last review fix was not re-reviewed")
 
-    def _read_review(self, path: Path) -> list[dict]:
+    async def _review_once(self, s: dict) -> list[dict]:
+        """One review of the slice as it stands. Returns its issues, or pauses the run."""
+        review_file = self.ship_dir / "review.json"
+        args = json.dumps({"slice": json.loads(self._payload(s)), "base_sha": s["start_sha"]}, indent=2)
+        found: dict[str, list[dict]] = {}
+
+        async def run(fb: str) -> AgentResult:
+            review_file.unlink(missing_ok=True)
+            before = g.head(self.dir)
+            res = await self._agent("review", "review", args, fb, tools=REVIEW_TOOLS, model=self.cfg.review_model)
+            stray = g.changed_since(self.dir, before)
+            if stray:
+                g.hard_reset(self.dir, before)
+                self.log(f"{s['id']}/review: reviewer modified files, reverted: {', '.join(stray)}")
+            return res
+
+        def verify() -> str | None:
+            try:
+                text = review_file.read_text()
+            except FileNotFoundError:
+                return "You did not write .ship/review.json. Write it, in the format the prompt describes."
+            issues, err = parse_review(text)
+            if err:
+                return f".ship/review.json is invalid: {err}. Rewrite it in the format the prompt describes."
+            found["issues"] = issues or []
+            return None
+
         try:
-            data = json.loads(path.read_text())
-            issues = data.get("issues", []) if isinstance(data, dict) else []
-            return [i for i in issues if isinstance(i, dict)]
-        except (OSError, json.JSONDecodeError):
-            self.state.notes.append("a review produced no readable .ship/review.json; treated as no findings")
-            return []
+            await self._attempts(f"{s['id']}/review", run, verify)
+        except SliceFailed as e:
+            self._not_reviewed(s, str(e))
+        return found["issues"]
+
+    def _not_reviewed(self, s: dict, reason: str) -> None:
+        """Every way a review can fail ends here: the run pauses, and resume reviews again."""
+        self.state.notes.append(f"{s['id']}: NOT REVIEWED: {reason.splitlines()[0][:300]}")
+        self.save()
+        raise ReviewIncomplete(
+            f"Paused: slice {s['id']} was not reviewed.\n{reason[:1500]}\n\n"
+            "Fix the cause, then run `ship run --resume`. The review runs again."
+        )
 
     # ------------------------------------------------------------------ report
 

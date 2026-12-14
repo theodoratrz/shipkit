@@ -56,7 +56,7 @@ What the code enforces:
 | red | only test files changed; `make test` exits non-zero |
 | green | edited tests are put back before verifying; `make check` exits 0 |
 | refactor | same, else `git reset` to the green commit |
-| review | reviewer may not modify files (reverted if it does); findings need severity high or medium to trigger a fix |
+| review | reviewer may not modify files (reverted if it does); its JSON is validated and retried if invalid; a slice that still cannot be reviewed pauses the run, and `--resume` reviews it again; findings need severity high or medium to trigger a fix |
 | every phase | edits to `Makefile`s, `.github/`, `CLAUDE.md`, `ship.toml`, `.claude/`, `scripts/` are reverted and the attempt rejected, so an agent cannot redefine "passing" |
 
 Retries per phase (default 3), a cost cap (default $20), and a branch per run (`ship/<slug>`). The pipeline makes every commit; agents are forbidden from committing. State is in `.ship/state.json`, so `ship run --resume` continues after a gate, a failure or a crash.
