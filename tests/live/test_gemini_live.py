@@ -10,7 +10,9 @@ Not run by default. See README "Review with Gemini" for the command. Needs:
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import builtins
 import json
 import os
 import re
@@ -22,7 +24,6 @@ from shipkit import gitutil as g
 from shipkit.config import Config, ReviewConfig
 from shipkit.pipeline import Pipeline
 
-pytestmark = pytest.mark.live
 
 SPEC = """# Spec: greeting API
 
@@ -45,8 +46,8 @@ def health() -> dict[str, str]:
 '''
 
 # The planted bug: the 100-character limit from the spec is not enforced, and the tests
-# do not notice. Everything else is correct.
-AFTER = BEFORE + '''
+# do not notice. Everything else is correct (test_fixture_has_only_the_planted_bug checks).
+AFTER = BEFORE.replace("from fastapi import FastAPI", "from fastapi import FastAPI, HTTPException") + '''
 
 @app.get("/api/greet")
 def greet(name: str) -> dict[str, str]:
@@ -54,7 +55,7 @@ def greet(name: str) -> dict[str, str]:
     if not name:
         raise HTTPException(status_code=422, detail="name is required")
     return {"message": f"Hello, {name}!"}
-'''.replace("from fastapi import FastAPI", "from fastapi import FastAPI, HTTPException")
+'''
 
 TESTS = '''from fastapi.testclient import TestClient
 
@@ -108,6 +109,30 @@ def _repo(root: Path) -> str:
     return base
 
 
+def _undefined_names(source: str) -> set[str]:
+    """Names a module loads that it never imports, defines or gets from builtins."""
+    tree = ast.parse(source)
+    defined = set(dir(builtins))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            defined |= {(a.asname or a.name).split(".")[0] for a in node.names}
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.add(node.name)
+            defined |= {a.arg for a in node.args.args} if not isinstance(node, ast.ClassDef) else set()
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            defined.add(node.id)
+    loaded = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+    return loaded - defined
+
+
+def test_fixture_has_only_the_planted_bug():
+    """Runs offline in the normal suite: a broken fixture makes the live result meaningless."""
+    for name, source in (("BEFORE", BEFORE), ("AFTER", AFTER), ("TESTS", TESTS)):
+        assert _undefined_names(source) == set(), f"{name} uses names it never defines"
+    assert "len(name)" not in AFTER and "100" not in AFTER  # the planted bug is still there
+
+
+@pytest.mark.live
 def test_gemini_review_finds_the_planted_bug(tmp_path):
     from shipkit.gemini import GeminiReviewClient
 
