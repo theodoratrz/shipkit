@@ -80,3 +80,16 @@ def test_gemini_key_comes_only_from_gemini_api_key(tmp_path):
     assert "GEMINI_API_KEY" in str(exc.value)
     with pytest.raises(ConfigError):
         review_api_key(review, {"GEMINI_API_KEY": "  "})
+
+
+def test_the_template_example_is_refused_until_filled_in(tmp_path):
+    """Uncommenting the example as shipped must fail loudly, never run with no budget cap."""
+    from shipkit.scaffold import TEMPLATES
+
+    lines = (TEMPLATES / "base" / "ship.toml").read_text().splitlines()
+    start = lines.index("# [ship.review]")
+    block = [ln[2:] for ln in lines[start:] if ln.startswith("# ") and ("=" in ln or "[ship.review]" in ln)]
+    (tmp_path / "ship.toml").write_text("[ship]\n" + "\n".join(block) + "\n")
+    with pytest.raises(ConfigError) as exc:
+        load_config(tmp_path)
+    assert "price" in str(exc.value)

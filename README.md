@@ -67,6 +67,46 @@ Default gates are `spec,plan,red`: you approve the spec, the plan, and read each
 
 At a gate you can edit files in another terminal (spec, plan, tests). Say yes and your edits are committed and used.
 
+## Review with Gemini
+
+By default a fresh Claude agent reviews each slice. To have another company's model check Claude's work instead:
+
+```bash
+pip install -e ".[gemini]"
+export GEMINI_API_KEY=...     # read from here only; GOOGLE_API_KEY is ignored
+```
+
+```toml
+# ship.toml
+[ship.review]
+provider = "gemini"
+model = "<gemini model id>"
+price_in_per_mtok = ...       # USD per million tokens, from Google's price list; required, > 0
+price_out_per_mtok = ...      # output price; thinking tokens are billed at this rate
+max_output_tokens = 16000     # thinking counts against this too
+```
+
+Or per run: `ship run --review-provider gemini --review-model <id>` (the prices still come from `ship.toml`).
+
+How it differs from the Claude reviewer:
+
+- **No tools.** shipkit sends one request: the review criteria from `review.md`, the spec, the slice, its diff, the full text of the changed files and the project's file list. The model cannot touch the repo.
+- **What is never sent:** secret-looking files (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `credentials*`, `*secret*`, `.npmrc` and similar) and binaries, not even their diff, whatever the slice committed. Lockfiles are listed but not sent.
+- **Size limits** per file (`max_file_bytes`), for the diff (`max_diff_bytes`) and for the whole request (`max_request_bytes`). If anything was left out, the report marks the slice **partially reviewed** and lists what.
+- **Budget:** prices are required because they are what keep the cap working. Before every call, retries included, shipkit estimates the worst case (all of `max_output_tokens` used) and stops if it would go over. Calls that fail but are still billed (a cut-off answer) are counted. The report splits cost by provider.
+- **Failures pause the run**, whatever the cause: invalid JSON after retries, network errors or rate limits after backoff, and at once for a bad key, an unknown model, a refused answer, or an answer cut off at `max_output_tokens` (raise it; retrying the same request would fail the same way). The slice stays at its review step, so `ship run --resume` reviews it again.
+- **The request can't be redirected:** the key, the endpoint, the API version and the library's debug modes are fixed in code, so `GOOGLE_API_KEY`, `GOOGLE_GEMINI_BASE_URL` and `GOOGLE_GENAI_*` variables have no effect.
+
+Findings still go to the Claude fix agent, and passing still means `make check` exits 0.
+
+Live check (costs a few cents; plants an unenforced length limit and checks Gemini reports it):
+
+```bash
+read -rs GEMINI_API_KEY && export GEMINI_API_KEY   # paste the key; keeps it out of shell history
+SHIP_REVIEW_MODEL=<model id> SHIP_REVIEW_PRICE_IN=<usd/M in> SHIP_REVIEW_PRICE_OUT=<usd/M out> \
+  pytest -m live -s tests/live
+```
+
 ## The prompts
 
 `.claude/commands/*.md` in every generated project: `spec`, `plan`, `red`, `green`, `refactor`, `review`, `fix`. They double as slash commands in interactive Claude Code (`/red <slice>`) and as the prompts the pipeline sends, so there is one source of truth. Edit them in your template to change how every project is built.

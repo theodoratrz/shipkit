@@ -12,3 +12,16 @@ max_budget_usd = 20.0
 
 # A different model for review avoids an agent grading its own homework.
 # review_model = "claude-opus-5-5"
+
+# Review each slice with another provider's model instead of Claude.
+# Needs: pip install "shipkit[gemini]", and the key in GEMINI_API_KEY (never in this file).
+# The slice's spec and code are sent to Google. Secret-looking files (.env*, keys,
+# credentials) and binaries never are; if anything is left out, the report says
+# "partially reviewed". Fill in the model and today's prices from Google's price list:
+# the prices are what keep max_budget_usd working, so they are required and must be > 0.
+# [ship.review]
+# provider = "gemini"
+# model = ""
+# price_in_per_mtok = "SET-ME"    # USD per million input tokens
+# price_out_per_mtok = "SET-ME"   # USD per million output tokens (thinking included)
+# max_output_tokens = 16000       # thinking counts against this; raise it if answers get cut off

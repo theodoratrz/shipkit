@@ -5,11 +5,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
-from .config import Config, load_config
+from .config import Config, ConfigError, ReviewConfig, load_config, review_api_key
 from .pipeline import BudgetExceeded, GateRejected, Pipeline, PipelineError, SliceFailed
 from .runner import ClaudeRunner
 from .scaffold import scaffold, slugify
@@ -23,6 +24,11 @@ def _add_run_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--retries", type=int, help="attempts per phase before giving up (default 3)")
     p.add_argument("--model", help="model for building phases")
     p.add_argument("--review-model", help="model for the reviewer; a different one avoids self-grading")
+    p.add_argument(
+        "--review-provider",
+        choices=["claude", "gemini"],
+        help="who reviews each slice (default from [ship.review] in ship.toml, else claude)",
+    )
 
 
 def _apply_overrides(cfg: Config, args: argparse.Namespace) -> Config:
@@ -36,9 +42,27 @@ def _apply_overrides(cfg: Config, args: argparse.Namespace) -> Config:
         cfg.max_retries = args.retries
     if args.model:
         cfg.model = args.model
+    if args.review_provider:
+        cfg.review.provider = args.review_provider
     if args.review_model:
-        cfg.review_model = args.review_model
+        if cfg.review.provider == "claude":
+            cfg.review_model = args.review_model
+        else:
+            cfg.review.model = args.review_model
     return cfg
+
+
+def _review_client(r: ReviewConfig, env: dict[str, str]):
+    """The outside reviewer, or None for the Claude reviewer. Raises ConfigError before anything runs."""
+    key = review_api_key(r, env)  # validates the settings too
+    if r.provider == "claude":
+        return None
+    try:
+        from .gemini import GeminiReviewClient
+
+        return GeminiReviewClient(r.model or "", key or "", r.price_in_per_mtok or 0, r.price_out_per_mtok or 0)
+    except ImportError as e:
+        raise ConfigError('The gemini reviewer needs its library: pip install "shipkit[gemini]"') from e
 
 
 def _confirm(name: str, message: str) -> bool:
@@ -56,9 +80,14 @@ def _read_brief(raw: str | None) -> str | None:
 
 
 def _run(project: Path, args: argparse.Namespace, brief: str | None, resume: bool) -> int:
-    cfg = _apply_overrides(load_config(project), args)
+    try:
+        cfg = _apply_overrides(load_config(project), args)
+        review_client = _review_client(cfg.review, dict(os.environ))
+    except ConfigError as e:
+        print(f"ship.toml / environment: {e}")
+        return 1
     runner = ClaudeRunner(progress=print)
-    pipeline = Pipeline(project, cfg, runner, confirm=None if args.auto else _confirm)
+    pipeline = Pipeline(project, cfg, runner, confirm=None if args.auto else _confirm, review_client=review_client)
     try:
         state = asyncio.run(pipeline.run(brief, resume))
     except GateRejected as e:
