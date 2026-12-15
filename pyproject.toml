@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Idea in, TDD'd React + TS / Python-or-Java project out. A pipeline that drives Claude through spec, plan and red/green/refactor/review per slice."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["claude-agent-sdk>=0.1.0"]
+dependencies = ["claude-agent-sdk>=0.2.193"]
 
 [project.optional-dependencies]
 dev = ["pytest>=9.2.0"]
