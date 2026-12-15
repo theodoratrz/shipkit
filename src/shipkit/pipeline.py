@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Awaitable, Callable
 
 from . import gitutil as g
+from . import ship_command
 from .bundle import build_bundle
 from .commands import load_command
 from .config import REVIEW_TOOLS, Config
@@ -645,7 +646,7 @@ class Pipeline:
         self.save()
         raise ReviewIncomplete(
             f"Paused: slice {s['id']} was not reviewed.\n{reason[:1500]}\n\n"
-            "Fix the cause, then run `ship run --resume`. The review runs again."
+            f"Fix the cause, then run `{ship_command()} run --resume`. The review runs again."
         )
 
     # ------------------------------------------------------------------ report

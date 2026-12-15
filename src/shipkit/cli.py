@@ -10,6 +10,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import ship_command
 from .config import Config, ConfigError, ReviewConfig, load_config, review_api_key
 from .pipeline import BudgetExceeded, GateRejected, Pipeline, PipelineError, SliceFailed
 from .runner import ClaudeRunner
@@ -68,7 +69,7 @@ def _review_client(r: ReviewConfig, env: dict[str, str]):
 def _confirm(name: str, message: str) -> bool:
     print(f"\n--- gate: {name} ---\n{message}")
     if not sys.stdin.isatty():
-        print("(no terminal to ask; pausing. Edit what you need, then run `ship run --resume`.)")
+        print(f"(no terminal to ask; pausing. Edit what you need, then run `{ship_command()} run --resume`.)")
         return False
     return input("Continue? [y/N] ").strip().lower() in ("y", "yes")
 
@@ -91,13 +92,13 @@ def _run(project: Path, args: argparse.Namespace, brief: str | None, resume: boo
     try:
         state = asyncio.run(pipeline.run(brief, resume))
     except GateRejected as e:
-        print(f"\nPaused at the {e} gate. Edit what you need, then: ship run --resume")
+        print(f"\nPaused at the {e} gate. Edit what you need, then: {ship_command()} run --resume")
         return 2
     except BudgetExceeded as e:
         print(f"\n{e}")
         return 3
     except SliceFailed as e:
-        print(f"\nStopped. {e}\nSee .ship/report.md. Fix by hand if you like, then: ship run --resume")
+        print(f"\nStopped. {e}\nSee .ship/report.md. Fix by hand if you like, then: {ship_command()} run --resume")
         return 1
     except PipelineError as e:
         print(f"\n{e}")
@@ -143,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
         brief = _read_brief(args.brief)
         if brief:
             return _run(dest, args, brief, resume=False)
-        print(f'Next: cd {dest.name} && ship run "what you want built"')
+        print(f'Next: cd {dest.name} && {ship_command()} run "what you want built"')
         return 0
 
     if args.cmd == "run":

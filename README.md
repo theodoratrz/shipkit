@@ -3,13 +3,13 @@
 Idea in, tested project out. `ship` scaffolds a **React + TypeScript** frontend with an independent **Python (FastAPI)** or **Java (Spring Boot)** backend, then drives Claude through a TDD pipeline to build what you describe.
 
 ```bash
-pip install -e .                      # Python 3.11+
-export ANTHROPIC_API_KEY=...          # or be logged in to Claude Code
-
-ship new todo-app --backend python    # scaffold only
+~/path/to/shipkit/run.sh new todo-app --backend python   # scaffold only, no LLM calls
 cd todo-app
-ship run "a todo app: add, complete and delete tasks, persisted in the backend"
+export ANTHROPIC_API_KEY=...                             # or be logged in to Claude Code
+~/path/to/shipkit/run.sh run "a todo app: add, complete and delete tasks, persisted in the backend"
 ```
+
+`run.sh` needs only Python 3.11+ on your PATH. On first use it creates `.venv` in the shipkit folder and installs shipkit there, then passes every argument to `ship`. Projects are created in the directory you run it from. Add `SHIPKIT_EXTRAS=gemini` for the Gemini reviewer. If you'd rather manage the venv yourself: `pip install -e .`, then use `ship` in place of `run.sh`.
 
 One-shot, fully unattended, including the GitHub repo:
 
