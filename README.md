@@ -129,14 +129,29 @@ my-app/
 
 Both backends serve `/api/*` on :8000; the Vite dev server proxies `/api` there. Adding a stack means a new `templates/backend-*` folder with a `Makefile` exposing `setup`, `check`, `test`.
 
+## Testing shipkit
+
+Free, no model calls:
+
+```bash
+.venv/bin/python -m pytest -q          # shipkit itself; the pipeline runs against a scripted agent
+./run.sh new demo --backend python     # then, inside demo/:
+make setup && make check               # lint, types and tests on both sides
+make up                                # Docker stack on http://localhost:8080; `make down` to stop
+```
+
+Paid (needs keys): `pytest -m live -s tests/live` checks the Gemini reviewer (see above), and `run.sh run "..."` inside a scaffolded project runs the whole pipeline against Claude. Cap it with `--max-slices` and `--max-budget`.
+
 ## Troubleshooting
 
-**`ModuleNotFoundError: No module named 'shipkit'` after `pip install -e .` (macOS, Python 3.13+).** The editable install works through a `.pth` file in the venv. macOS can set the file-system `hidden` flag on it (seen with the project in an iCloud-synced Documents folder), and Python 3.13 skips hidden `.pth` files. Check with `.venv/bin/python -v -c pass 2>&1 | grep -i hidden`. Fix with `chflags -R nohidden .venv`, again after every `pip install` into that venv, or keep the venv outside Documents (`python3 -m venv ~/.venvs/shipkit`).
+**`ModuleNotFoundError: No module named 'shipkit'` after `pip install -e .` (macOS, Python 3.13+).** The editable install works through a `.pth` file in the venv. macOS can set the file-system `hidden` flag on it (seen with the project in an iCloud-synced Documents folder), and Python 3.13 skips hidden `.pth` files. Check with `.venv/bin/python -v -c pass 2>&1 | grep -i hidden`. Fix with `chflags -R nohidden .venv`; the flag can come back on its own (iCloud sets it again), so either repeat it or keep the venv outside Documents (`python3 -m venv ~/.venvs/shipkit`). `run.sh` clears the flag on every run.
+
+**`make up`: `container ...-frontend-1 is unhealthy`, and its log says `/etc/nginx/conf.d is not writable` or `Permission denied` on `default.conf.template`.** The project was scaffolded by an older shipkit: owner-only template permissions were copied into the image, and nginx (uid 101) could not write its config tmpfs. Scaffold it again, or inside the project: `make down`, `chmod -R a+rX .`, change the frontend's `tmpfs` line in `docker-compose.yml` to `[/tmp, "/etc/nginx/conf.d:uid=101,gid=101,mode=0755"]`, then `make up`.
 
 ## Limits worth knowing
 
 - The agent runs commands on your machine (`npm`, `python`, `mvn` are allowed tools). Agents run in `dontAsk` mode: any tool call not on `allowed_tools` is refused, and the refusal is logged and fed back on retry. Claude Code still auto-allows a few read-only commands (`whoami`, `date`). The allowed tools themselves (`npm`, `python`) can do anything, so run unattended (`--auto`) builds in a VM, container or throwaway user if that matters to you.
-- The Docker images and workflows were linted (hadolint, actionlint, shellcheck, `docker compose config`) and every Dockerfile step was replayed natively, but the images were not built here (no Docker Hub access). The first CI run is the real test. Base images use tags, not digests; Dependabot keeps them updated.
+- The React + Python stack has been built and run locally with `make up` (December 2026): both containers healthy under the read-only, no-capabilities hardening, the page and `/api` served through nginx. The Java backend image has not been built yet. The workflows were linted (hadolint, actionlint, shellcheck, `docker compose config`); the first CI run is their real test. Base images use tags, not digests; Dependabot keeps them updated.
 - Tests are only as good as the spec. Read the spec at the first gate; that is where unattended runs go wrong.
 - Test freezing covers files matching `test_globs`. A determined agent could still weaken test *config* (a `conftest.py` outside `tests/`, a vitest config). The reviewer is told to look for it, but it is not enforced.
 - The red check only proves the tests fail, not that they fail for the right reason (a missing import also counts).

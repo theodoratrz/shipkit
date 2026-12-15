@@ -118,3 +118,17 @@ def test_prompt_loading(tmp_path):
 def test_every_prompt_takes_arguments_or_is_self_contained():
     for name in ("red", "green", "refactor", "review", "fix", "spec"):
         assert "$ARGUMENTS" in load_command.__globals__["PACKAGED"].joinpath(f"{name}.md").read_text()
+
+
+def test_scaffolded_files_are_world_readable(tmp_path):
+    """Docker images run as non-root and read these files; owner-only templates broke nginx."""
+    dest = scaffold("perms", "python", tmp_path / "perms")
+    for f in dest.rglob("*"):
+        if f.is_file() and ".git" not in f.relative_to(dest).parts:
+            assert f.stat().st_mode & 0o044 == 0o044, f
+    assert (dest / "scripts" / "github-setup.sh").stat().st_mode & 0o111 == 0o111
+
+
+def test_frontend_conf_d_tmpfs_is_writable_by_nginx(tmp_path):
+    dest = scaffold("tmpfs", "python", tmp_path / "tmpfs")
+    assert "/etc/nginx/conf.d:uid=101,gid=101" in (dest / "docker-compose.yml").read_text()

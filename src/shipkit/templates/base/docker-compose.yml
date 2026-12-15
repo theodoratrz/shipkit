@@ -25,7 +25,8 @@ services:
     image: ${FRONTEND_IMAGE:-{{name}}-frontend:local}
     environment:
       BACKEND_URL: http://backend:8000
-    tmpfs: [/tmp, /etc/nginx/conf.d]
+    # nginx (uid 101) renders its config into conf.d at start-up; a plain tmpfs is root-owned.
+    tmpfs: [/tmp, "/etc/nginx/conf.d:uid=101,gid=101,mode=0755"]
     ports: ["8080:8080"]
     depends_on:
       backend:

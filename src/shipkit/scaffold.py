@@ -35,7 +35,11 @@ def _copy(src: Path, dst: Path) -> None:
             target.mkdir(parents=True, exist_ok=True)
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(item, target)
+            shutil.copyfile(item, target)
+            # Fixed modes, not the template's own: files copied into Docker images are read
+            # by non-root users (nginx is uid 101), and a template checked out or installed
+            # owner-only (0600) would otherwise break the image, though never in CI.
+            target.chmod(0o755 if item.stat().st_mode & 0o100 else 0o644)
 
 
 def _substitute(root: Path, values: dict[str, str]) -> None:
