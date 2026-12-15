@@ -107,6 +107,8 @@ SHIP_REVIEW_MODEL=<model id> SHIP_REVIEW_PRICE_IN=<usd/M in> SHIP_REVIEW_PRICE_O
   pytest -m live -s tests/live
 ```
 
+Last run: passed with `gemini-3.8-flash` (December 2026). Plain `pytest` never runs it; it needs `-m live`, and it skips itself if any of the variables above is missing.
+
 ## The prompts
 
 `.claude/commands/*.md` in every generated project: `spec`, `plan`, `red`, `green`, `refactor`, `review`, `fix`. They double as slash commands in interactive Claude Code (`/red <slice>`) and as the prompts the pipeline sends, so there is one source of truth. Edit them in your template to change how every project is built.
@@ -127,6 +129,10 @@ my-app/
 
 Both backends serve `/api/*` on :8000; the Vite dev server proxies `/api` there. Adding a stack means a new `templates/backend-*` folder with a `Makefile` exposing `setup`, `check`, `test`.
 
+## Troubleshooting
+
+**`ModuleNotFoundError: No module named 'shipkit'` after `pip install -e .` (macOS, Python 3.13+).** The editable install works through a `.pth` file in the venv. macOS can set the file-system `hidden` flag on it (seen with the project in an iCloud-synced Documents folder), and Python 3.13 skips hidden `.pth` files. Check with `.venv/bin/python -v -c pass 2>&1 | grep -i hidden`. Fix with `chflags -R nohidden .venv`, again after every `pip install` into that venv, or keep the venv outside Documents (`python3 -m venv ~/.venvs/shipkit`).
+
 ## Limits worth knowing
 
 - The agent runs commands on your machine (`npm`, `python`, `mvn` are allowed tools). Agents run in `dontAsk` mode: any tool call not on `allowed_tools` is refused, and the refusal is logged and fed back on retry. Claude Code still auto-allows a few read-only commands (`whoami`, `date`). The allowed tools themselves (`npm`, `python`) can do anything, so run unattended (`--auto`) builds in a VM, container or throwaway user if that matters to you.
@@ -134,5 +140,6 @@ Both backends serve `/api/*` on :8000; the Vite dev server proxies `/api` there.
 - Tests are only as good as the spec. Read the spec at the first gate; that is where unattended runs go wrong.
 - Test freezing covers files matching `test_globs`. A determined agent could still weaken test *config* (a `conftest.py` outside `tests/`, a vitest config). The reviewer is told to look for it, but it is not enforced.
 - The red check only proves the tests fail, not that they fail for the right reason (a missing import also counts).
-- Java template has no formatter or linter yet (Maven `verify` only). Both the React + Python and React + Java scaffolds pass `make setup && make check` locally (Java 21, Maven); the full `ship run` pipeline was run end to end on React + Python only.
-- The agent step needs network and an API key or Claude Code login; the pipeline logic itself is tested with a fake agent (`pytest`).
+- Java template has no formatter or linter yet (Maven `verify` only). Both the React + Python and React + Java scaffolds pass `make setup && make check` locally (Java 21, Maven); `ship run` has only been run on React + Python: end to end with a scripted agent, and live against the Claude API (see below).
+- The agent step needs network and an API key or Claude Code login; the pipeline logic itself is tested with a fake agent (`pytest`). Live against the Claude API (December 2026, `--max-slices 2 --max-budget 2`): spec, plan and one full slice (red, green, refactor, review) passed, and the run stopped cleanly at the $2 cap during the second slice. Budget for more than that per small feature.
+- The Gemini reviewer has been checked live on its own (the test above), not yet inside a full `ship run`.
